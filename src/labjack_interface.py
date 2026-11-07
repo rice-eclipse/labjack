@@ -302,23 +302,26 @@ class LabjackInterface():
             await self.data_sender.broadcast_message(f"Ignition in {countdown}...")
             await asyncio.sleep(1)
         if self.ignition_in_progress:
+            # messages in the timed window are not awaited, so they can't delay the valves
             #turns on igniter
             ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],1)
+            asyncio.create_task(self.data_sender.broadcast_message("IGNITER ON - fuel/ox open in 1 second"))
             for i in range(0,-1,-1):
                 await asyncio.sleep(1)
             #opens fuel/ox flow
             ljm.eWriteName(self.handle,self.config["driver_mapping"]["0"],True)
             ljm.eWriteName(self.handle,self.config["driver_mapping"]["8"],True)
+            asyncio.create_task(self.data_sender.broadcast_message("FUEL/OX OPEN - closing in 5 seconds"))
             for i in range(0,-1,-1):
                 await asyncio.sleep(5)
             #closes fuel/ox flow, turns off igniter
             ljm.eWriteName(self.handle,self.config["driver_mapping"]["0"],False)
             ljm.eWriteName(self.handle,self.config["driver_mapping"]["8"],False)
             ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],0)
+            asyncio.create_task(self.data_sender.broadcast_message("FUEL/OX CLOSED, IGNITER OFF"))
             for countdown in range(10, -1, -1):
                 if not self.ignition_in_progress:
                     break
-                await self.data_sender.broadcast_message(f"IGNITING FOR {countdown} MORE SECONDS")
                 await asyncio.sleep(1)
         if not self.ignition_in_progress:
             await self.data_sender.broadcast_message(f"IGNITION CANCELED")
