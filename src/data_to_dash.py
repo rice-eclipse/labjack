@@ -97,6 +97,25 @@ class DataSender:
             logger.error(f"Failed to read RTD temperature: {e}")
         return self.latest_rtd_temp
 
+    # Which config.ini sensor goes in which dashboard slot. The position in each list is the
+    # sensor_id quonkboard sees (e.g. pts[0] is cc_pt in prometheus_configs.json).
+    # rtds slot 0 is the MAX31865 RTD, so it isn't listed here.
+    DASH_PTS = ["pres_1", "pres_2", "pres_3", "pres_4", "pres_5", "pres_6"]
+    DASH_LCS = ["b_load_1", "s_load_1", "k_load_3", "k_load_4"]
+    DASH_TCS = ["thermo_1", "thermo_2"]
+
+    def _readings(self, buf_data, keys, first_id=0):
+        # Look each sensor up by its config.ini name, so the order of [sensor_channel_mapping]
+        # doesn't matter. A sensor missing from the config is sent as None.
+        index = {key: i for i, key in enumerate(self.config["sensor_channel_mapping"].keys())}
+        return [
+            {
+                "sensor_id": first_id + n,
+                "reading": buf_data[index[key]] if key in index else None,
+            }
+            for n, key in enumerate(keys)
+        ]
+
     def _construct_message(self):
         buf_data = self.data_buf[0]
         states = self.valve_state_buf[0]
@@ -105,56 +124,18 @@ class DataSender:
             "rtds": {
                 "type": "SensorValue",
                 "group_id": 0,
-                "readings": [
-                    {
-                        "sensor_id": 0,
-                        "reading": temp,
-                    }
-                ]
+                "readings": [{"sensor_id": 0, "reading": temp}]
+                            + self._readings(buf_data, self.DASH_TCS, first_id=1)
             },
             "pts": {
                 "type": "SensorValue",
                 "group_id": 1,
-                "readings": [
-                    {
-                        "sensor_id": 0,
-                        "reading": buf_data[8],
-                    },
-                    {
-                        "sensor_id": 1,
-                        "reading": buf_data[9]
-                    },
-                    {
-                        "sensor_id": 2,
-                        "reading": buf_data[10]
-                    },
-                    {
-                        "sensor_id": 3,
-                        "reading": buf_data[11]
-                    },
-                    {
-                        "sensor_id": 4,
-                        "reading": buf_data[12]
-                    },
-                    {
-                        "sensor_id": 5,
-                        "reading": buf_data[13]
-                    }
-                ]
+                "readings": self._readings(buf_data, self.DASH_PTS)
             },
             "lcs": {
                 "type": "SensorValue",
                 "group_id": 2,
-                "readings": [
-                    {
-                        "sensor_id": 0,
-                        "reading": buf_data[0],
-                    },
-                    {
-                        "sensor_id": 1,
-                        "reading": buf_data[1]
-                    }
-                ]
+                "readings": self._readings(buf_data, self.DASH_LCS)
             },
             "driver": {
                 "type": "DriverValue",

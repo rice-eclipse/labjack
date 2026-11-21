@@ -23,6 +23,7 @@ class LabjackInterface():
         self.sample_rate = int(self.config["general"]["sample_rate"])
         self.reads_per_sec = int(self.config["general"]["reads_per_sec"])
         self.num_channels = len(self.config["sensor_channel_mapping"].keys())
+        self.offsets, self.scales = self._load_calibration()
         self.data_sender = data_sender
         self._clear_drivers()
         self._stream_setup()
@@ -87,42 +88,24 @@ class LabjackInterface():
         await self._update_valve_states()
         return new_rows
 
+    def _load_calibration(self):
+        # Every sensor in [sensor_channel_mapping] needs <name>_offset and <name>_scale in
+        # [conversion]. Refuse to start if any are missing, rather than logging raw volts.
+        conversion = self.config["conversion"]
+        sensors = list(self.config["sensor_channel_mapping"].keys())
+        missing = [f"{s}_{part}" for s in sensors for part in ("offset", "scale")
+                   if f"{s}_{part}" not in conversion]
+        if missing:
+            raise ValueError(f"config.ini [conversion] is missing: {', '.join(missing)}")
+        offsets = np.array([float(conversion[f"{s}_offset"]) for s in sensors])
+        scales = np.array([float(conversion[f"{s}_scale"]) for s in sensors])
+        return offsets, scales
+
     def _voltages_to_values(self, sensor_vals: np.ndarray):
+        # value = (volts - offset) / scale, per sensor. Works on one row or many
+        # (the last axis is always the sensors, in [sensor_channel_mapping] order).
         if sensor_vals.size == 0: return []
-        n_sensors = sensor_vals.copy()
-        sensor_keys = list(self.config['sensor_channel_mapping'].keys())
-        for i, chan in enumerate(sensor_keys):
-            key_prefix = chan[:6]
-            is_two_dim = len(n_sensors.shape) == 2
-            sensor_index = (slice(None), i) if is_two_dim else i
-            offset_key = None
-            scale_key = None
-
-            if key_prefix == "thermo":
-                offset_key = 'thermo_offset'
-                scale_key = 'thermo_scale'
-            elif key_prefix == "b_load":
-                offset_key = 'big_lc_offset'
-                scale_key = 'big_lc_scale'
-            elif key_prefix == "k_load":
-                offset_key = 'k_lc_offset'
-                scale_key = 'k_lc_scale'
-            elif key_prefix == "s_load":
-                offset_key = 'small_lc_offset'
-                scale_key = 'small_lc_scale'
-            elif key_prefix == "strain":
-                offset_key = 'strain_offset'
-                scale_key = 'strain_scale'
-            elif key_prefix[:4] == "pres":
-                pt_num = chan[:6]
-                offset_key = pt_num + '_offset'
-                scale_key = pt_num + '_scale'
-
-            if offset_key and scale_key:
-                n_sensors[sensor_index] = np.round((sensor_vals[sensor_index] - float(self.config['conversion'][offset_key])) /\
-                                                float(self.config['conversion'][scale_key]), 5)
-    
-        return n_sensors.tolist()
+        return np.round((sensor_vals - self.offsets) / self.scales, 5).tolist()
     
     async def _write_data_to_sd(self, data: List[int]):
         num_new_rows = int(len(data) / self.num_channels)
@@ -157,22 +140,31 @@ class LabjackInterface():
 
         reg_names = ["STREAM_TRIGGER_INDEX", "STREAM_CLOCK_SOURCE", "STREAM_RESOLUTION_INDEX", "STREAM_SETTLING_US"]
         reg_values = [0, 0, 0, 0]
-        for chan in self.config["sensor_negative_channels"].keys():
-            reg_names.append(self.config["sensor_channel_mapping"][chan] + "_NEGATIVE_CH")
-            reg_values.append(int(self.config["sensor_negative_channels"][chan][3:]))
-            reg_names.append(self.config["sensor_channel_mapping"][chan] + "_RANGE")
-            reg_values.append(1)
-            """
-            Differential inputs (load cells and strain gauges) require amplification.
-            Setting to "1" sets a gain of 10x- increasing this will improve the precision of these
-            values, at the expense of sample rate.
-            """
+        # Set up EVERY scanned channel explicitly. The T7 keeps NEGATIVE_CH / RANGE from earlier
+        # runs until it is power-cycled, so a channel we stop configuring would otherwise keep
+        # whatever an old config gave it.
+        #  - listed in [sensor_negative_channels]: differential, default range 1 (+/-1 V)
+        #  - everything else: single-ended (NEGATIVE_CH 199 = GND), default range 10 (+/-10 V)
+        # A sensor listed under [sensor_ranges] in config.ini overrides its default range.
+        SINGLE_ENDED = 199
+        sensor_ranges = self.config["sensor_ranges"] if self.config.has_section("sensor_ranges") else {}
+        negatives = self.config["sensor_negative_channels"]
+        for chan, ain in self.config["sensor_channel_mapping"].items():
+            if chan in negatives:
+                negative_ch = int(negatives[chan][3:])
+                default_range = 1
+            else:
+                negative_ch = SINGLE_ENDED
+                default_range = 10
+            reg_names.append(ain + "_NEGATIVE_CH")
+            reg_values.append(negative_ch)
+            reg_names.append(ain + "_RANGE")
+            reg_values.append(float(sensor_ranges.get(chan, default_range)))
         numFrames = len(reg_names)
         try:
             ljm.eWriteNames(self.handle, numFrames, reg_names, reg_values)
-            #we are also amplifying the 0-5VDC BPS PT
-            ljm.eWriteName(self.handle,"AIN64_RANGE",1)
         except Exception as e:
+            logger.error(f"Failed to configure LabJack channels: {e}")
             ljm.eStreamStop(self.handle)
             ljm.close(self.handle)
         if (int(ljm.eStreamStart(self.handle, scansPerRead, self.num_channels, aScanList, self.sample_rate))\
