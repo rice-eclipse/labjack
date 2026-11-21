@@ -12,6 +12,11 @@ import datetime as dt
 logger = logging.getLogger(__name__)
 
 class LabjackInterface():
+    # Sphinx run valves (12 V outputs). Drivers 4 and 5 are the only 24 V outputs and are
+    # kept for the remote purge valves; Sphinx's purge is on 5. See [driver_mapping] in config.ini.
+    SPHINX_FUEL_RUN = "8"
+    SPHINX_NITROUS_RUN = "3"
+
     def __init__(self, config: ConfigParser, data_sender: DataSender, data_buf: List[List[int]], valve_state_buf = List[int]):
         self.handle = ljm.openS("T7", "USB", "ANY")
         # try:
@@ -201,9 +206,9 @@ class LabjackInterface():
             await asyncio.sleep(1)
         #open nitrous/ox run
 
-        ljm.eWriteName(self.handle, self.config["driver_mapping"]["5"], True)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_NITROUS_RUN], True)
         #open ethanol valve
-        ljm.eWriteName(self.handle, self.config["driver_mapping"]["4"], True)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_FUEL_RUN], True)
         #time delay of 0.2s
         #TODO: change delay if needed
         for delay in range(1,0,-1):
@@ -221,8 +226,8 @@ class LabjackInterface():
             logger.warning("Ignition canceled")
         
         #closes all ethanol, lower servovale, and ignition
-        ljm.eWriteName(self.handle, self.config["driver_mapping"]["4"], False)
-        ljm.eWriteName(self.handle, self.config["driver_mapping"]["5"], False)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_FUEL_RUN], False)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_NITROUS_RUN], False)
         ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],0)
     
     async def sphinx_ignition_sequence_long(self):
@@ -235,8 +240,8 @@ class LabjackInterface():
             await asyncio.sleep(1)
         #open ethanol and nitrous fill valve and turn on igniters
         await self.data_sender.broadcast_message(f"IGNITION IN PROGRESS")
-        ljm.eWriteName(self.handle, self.config["driver_mapping"]["4"], True)
-        ljm.eWriteName(self.handle, self.config["driver_mapping"]["5"], True)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_FUEL_RUN], True)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_NITROUS_RUN], True)
         #TODO: change delay if needed
         ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],1)
         for countdown in range(4, -1, -1):
@@ -248,8 +253,8 @@ class LabjackInterface():
             await self.data_sender.broadcast_message(f"IGNITION CANCELED")
             logger.warning("Ignition canceled")
         #closes all ethanol, lower servovalve, and ignition
-        ljm.eWriteName(self.handle, self.config["driver_mapping"]["4"], False)
-        ljm.eWriteName(self.handle, self.config["driver_mapping"]["5"], False)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_FUEL_RUN], False)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_NITROUS_RUN], False)
         ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],0)
 
     async def proxima_ignition_sequence(self):
