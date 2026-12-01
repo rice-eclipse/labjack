@@ -2,8 +2,8 @@
 Data Acquisition and Remote Control for Eclipse Liquid Engines
 Ian Rundle, President '23-24
 Spencer Darwall, Avionics & Software Lead '22-23
-Deepak Narayan, Mission Control Lead `24-26
-Wilson Harper, Mission Control Lead `26-27
+Deepak Narayan, Mission Control Lead '24-26
+Wilson Harper, Mission Control Lead '26-27
 
 Code interfaces with LabJack device hardware via LJM Library. The LabJack
 has input pins for each sensor and output pins for each driver- this script logs
@@ -19,7 +19,7 @@ https://docs.google.com/document/d/1y7f7A9FtFfV9nHa74x1uJAnZVh4cjQFKVG3zE4jUQEY/
 For more info about this software:
 https://github.com/rice-eclipse/labjack
 
-For more info about the LabJack T7 and its' acessories:
+For more info about the LabJack T7 and its' accessories:
 https://labjack.com/pages/support?doc=%2Fdatasheets%2Ft-series-datasheet%2F
 
 Run-on-startup config at: /home/eclipsepi/.config/systemd/user/labjack.service

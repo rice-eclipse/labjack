@@ -101,7 +101,7 @@ class DataSender:
     # sensor_id quonkboard sees (e.g. pts[0] is cc_pt in prometheus_configs.json).
     # rtds slot 0 is the MAX31865 RTD, so it isn't listed here.
     DASH_PTS = ["pres_1", "pres_2", "pres_3", "pres_4", "pres_5", "pres_6"]
-    DASH_LCS = ["b_load_1", "s_load_1", "k_load_3", "k_load_4"]
+    DASH_LCS = ["ox_tank_lc", "fuel_tank_lc", "prometheus_thrust_lc", "sphinx_thrust_lc"]
     DASH_TCS = ["thermo_1", "thermo_2"]
 
     def _readings(self, buf_data, keys, first_id=0):

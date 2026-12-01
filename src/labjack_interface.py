@@ -12,9 +12,14 @@ import datetime as dt
 logger = logging.getLogger(__name__)
 
 class LabjackInterface():
-    # Sphinx run valves (12 V outputs). Drivers 4 and 5 are the only 24 V outputs and are
-    # kept for the remote purge valves; Sphinx's purge is on 5. See [driver_mapping] in config.ini.
-    SPHINX_FUEL_RUN = "8"
+    # Driver numbers the ignition sequences open. Each must match the port the valve is plugged
+    # into on that engine's test day (and the driver number in quonkboard's *_configs.json).
+    # Drivers 4 and 5 are the only 24 V outputs and are kept for the remote purge valves.
+    # See [driver_mapping] in config.ini for driver -> LabJack pin.
+    IGNITER = "6"
+    PROMETHEUS_OX_FILL = "0"
+    PROMETHEUS_FUEL_FILL = "8"
+    SPHINX_FUEL_RUN = "0"
     SPHINX_NITROUS_RUN = "3"
 
     def __init__(self, config: ConfigParser, data_sender: DataSender, data_buf: List[List[int]], valve_state_buf = List[int]):
@@ -185,7 +190,7 @@ class LabjackInterface():
             await asyncio.sleep(1)
         if self.ignition_in_progress:
             await self.data_sender.broadcast_message(f"IGNITION IN PROGRESS")
-            ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],1)
+            ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],1)
             for countdown in range(10, 0, -1):
                 if not self.ignition_in_progress:
                     break
@@ -194,7 +199,7 @@ class LabjackInterface():
         if not self.ignition_in_progress:
             await self.data_sender.broadcast_message(f"IGNITION CANCELED")
             logger.warning("Ignition canceled")
-        ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],0)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],0)
 
     async def sphinx_ignition_sequence_short(self):
         self.ignition_in_progress = True
@@ -204,6 +209,11 @@ class LabjackInterface():
                 break
             await self.data_sender.broadcast_message(f"Ignition in {countdown}...")
             await asyncio.sleep(1)
+        if not self.ignition_in_progress:
+            # Canceled during the countdown: nothing has opened yet, so open nothing.
+            await self.data_sender.broadcast_message(f"IGNITION CANCELED")
+            logger.warning("Ignition canceled during countdown")
+            return
         #open nitrous/ox run
 
         ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_NITROUS_RUN], True)
@@ -213,14 +223,15 @@ class LabjackInterface():
         #TODO: change delay if needed
         for delay in range(1,0,-1):
             await asyncio.sleep(0.2)
-        # fire for 2 seconds
-        await self.data_sender.broadcast_message(f"IGNITION IN PROGRESS")
-        ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],1)
-        for countdown in range(1, 0, -1):
-                if not self.ignition_in_progress:
-                    break
-                await self.data_sender.broadcast_message(f"IGNITING FOR {countdown} MORE SECONDS")
-                await asyncio.sleep(1.5)
+        # fire for 2 seconds (skipped if canceled during the delay; the valves still close below)
+        if self.ignition_in_progress:
+            await self.data_sender.broadcast_message(f"IGNITION IN PROGRESS")
+            ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],1)
+            for countdown in range(1, 0, -1):
+                    if not self.ignition_in_progress:
+                        break
+                    await self.data_sender.broadcast_message(f"IGNITING FOR {countdown} MORE SECONDS")
+                    await asyncio.sleep(1.5)
         if not self.ignition_in_progress:
             await self.data_sender.broadcast_message(f"IGNITION CANCELED")
             logger.warning("Ignition canceled")
@@ -228,7 +239,7 @@ class LabjackInterface():
         #closes all ethanol, lower servovale, and ignition
         ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_FUEL_RUN], False)
         ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_NITROUS_RUN], False)
-        ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],0)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],0)
     
     async def sphinx_ignition_sequence_long(self):
         self.ignition_in_progress = True
@@ -238,12 +249,17 @@ class LabjackInterface():
                 break
             await self.data_sender.broadcast_message(f"Ignition in {countdown}...")
             await asyncio.sleep(1)
+        if not self.ignition_in_progress:
+            # Canceled during the countdown: nothing has opened yet, so open nothing.
+            await self.data_sender.broadcast_message(f"IGNITION CANCELED")
+            logger.warning("Ignition canceled during countdown")
+            return
         #open ethanol and nitrous fill valve and turn on igniters
         await self.data_sender.broadcast_message(f"IGNITION IN PROGRESS")
         ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_FUEL_RUN], True)
         ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_NITROUS_RUN], True)
         #TODO: change delay if needed
-        ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],1)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],1)
         for countdown in range(4, -1, -1):
                 if not self.ignition_in_progress:
                     break
@@ -255,7 +271,7 @@ class LabjackInterface():
         #closes all ethanol, lower servovalve, and ignition
         ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_FUEL_RUN], False)
         ljm.eWriteName(self.handle, self.config["driver_mapping"][self.SPHINX_NITROUS_RUN], False)
-        ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],0)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],0)
 
     async def proxima_ignition_sequence(self):
         self.ignition_in_progress = True
@@ -275,7 +291,7 @@ class LabjackInterface():
             await self.data_sender.broadcast_message(f"IGNITION IN PROGRESS")
 
             #turns on igniters
-            ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],1)
+            ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],1)
             for countdown in range(20, -1, -1):
                 if not self.ignition_in_progress:
                     break
@@ -286,7 +302,7 @@ class LabjackInterface():
             logger.warning("Ignition canceled")
         #closes nitrous feed valve (ox fill)
         ljm.eWriteName(self.handle, self.config["driver_mapping"]["0"], False)
-        ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],0)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],0)
         #closes ops pneumatic valve
         ljm.eWriteName(self.handle, self.config["driver_mapping"]["5"], False)
 
@@ -301,20 +317,20 @@ class LabjackInterface():
         if self.ignition_in_progress:
             # messages in the timed window are not awaited, so they can't delay the valves
             #turns on igniter
-            ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],1)
+            ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],1)
             asyncio.create_task(self.data_sender.broadcast_message("IGNITER ON - fuel/ox open in 1 second"))
             for i in range(0,-1,-1):
                 await asyncio.sleep(1)
             #opens fuel/ox flow
-            ljm.eWriteName(self.handle,self.config["driver_mapping"]["0"],True)
-            ljm.eWriteName(self.handle,self.config["driver_mapping"]["8"],True)
+            ljm.eWriteName(self.handle,self.config["driver_mapping"][self.PROMETHEUS_OX_FILL],True)
+            ljm.eWriteName(self.handle,self.config["driver_mapping"][self.PROMETHEUS_FUEL_FILL],True)
             asyncio.create_task(self.data_sender.broadcast_message("FUEL/OX OPEN - closing in 5 seconds"))
             for i in range(0,-1,-1):
                 await asyncio.sleep(5)
             #closes fuel/ox flow, turns off igniter
-            ljm.eWriteName(self.handle,self.config["driver_mapping"]["0"],False)
-            ljm.eWriteName(self.handle,self.config["driver_mapping"]["8"],False)
-            ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],0)
+            ljm.eWriteName(self.handle,self.config["driver_mapping"][self.PROMETHEUS_OX_FILL],False)
+            ljm.eWriteName(self.handle,self.config["driver_mapping"][self.PROMETHEUS_FUEL_FILL],False)
+            ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],0)
             asyncio.create_task(self.data_sender.broadcast_message("FUEL/OX CLOSED, IGNITER OFF"))
             for countdown in range(10, -1, -1):
                 if not self.ignition_in_progress:
@@ -323,7 +339,7 @@ class LabjackInterface():
         if not self.ignition_in_progress:
             await self.data_sender.broadcast_message(f"IGNITION CANCELED")
             logger.warning("Ignition canceled")
-        ljm.eWriteName(self.handle, self.config["driver_mapping"][str(6)],0)
+        ljm.eWriteName(self.handle, self.config["driver_mapping"][self.IGNITER],0)
     async def cancel_ignition(self):
         self.ignition_in_progress = False
         await self.data_sender.broadcast_message(f"Canceling ignition...")
