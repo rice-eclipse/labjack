@@ -34,6 +34,7 @@ class LabjackInterface():
         self.reads_per_sec = int(self.config["general"]["reads_per_sec"])
         self.num_channels = len(self.config["sensor_channel_mapping"].keys())
         self.offsets, self.scales = self._load_calibration()
+        self.valve_pins = self._load_valve_pins()
         self.data_sender = data_sender
         self._clear_drivers()
         self._stream_setup()
@@ -371,11 +372,30 @@ class LabjackInterface():
             idx += 1
         raise Exception("'sensor name' field of emergency config not found in sensors list")
 
+    def _load_valve_pins(self):
+        # [driver_mapping] in config.ini is the one place that says which pin each driver uses.
+        # Writes look pins up there, and _update_valve_states reads them back the same way, so
+        # changing a pin there moves both. Driver numbers must run 0..N with no gaps, because
+        # Quonkboard reads the valve states as a list indexed by driver number.
+        mapping = self.config["driver_mapping"]
+        drivers = sorted(mapping, key=int)
+        if [int(d) for d in drivers] != list(range(len(drivers))):
+            raise ValueError(f"config.ini [driver_mapping] must number drivers 0..{len(drivers) - 1} "
+                             f"with no gaps, got: {', '.join(drivers)}")
+        pins = []
+        for driver in drivers:
+            pin = mapping[driver].strip().upper()
+            bank, bit = pin[:3], pin[3:]
+            if bank not in ("EIO", "CIO") or not bit.isdigit() or int(bit) > (7 if bank == "EIO" else 3):
+                raise ValueError(f"config.ini [driver_mapping] driver {driver} = {mapping[driver]}: "
+                                 f"must be EIO0-EIO7 or CIO0-CIO3")
+            pins.append((bank, int(bit)))
+        return pins
+
     async def _update_valve_states(self):
-        states = []
-        statebin = format(int(ljm.eReadName(self.handle,"EIO_STATE")),'06b')
-        for char in statebin:
-            states.append(int(char))
-        statebin = format(int(ljm.eReadName(self.handle,"CIO_STATE")),'04b')
-        states = [(int(statebin[3])),(int(statebin[2])),(int(statebin[1]))] + states
-        self.valve_state_buf[0] = states[::-1]
+        # One entry per driver, in driver order: 1 if that driver's pin is high.
+        banks = {
+            "EIO": int(ljm.eReadName(self.handle, "EIO_STATE")),
+            "CIO": int(ljm.eReadName(self.handle, "CIO_STATE")),
+        }
+        self.valve_state_buf[0] = [(banks[bank] >> bit) & 1 for bank, bit in self.valve_pins]
